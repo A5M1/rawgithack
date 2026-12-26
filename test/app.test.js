@@ -258,8 +258,8 @@ beforeEach(() => {
 test('index page is rendered from the SSI templates', async () => {
   const response = await request('/');
   assert.equal(response.status, 200);
-  assert.match(response.body, /decade proven way to serve files/);
-  assert.match(response.body, /rawgit\.hack/);
+assert.match(response.body, /Public file URLs and short links stay/);
+  assert.match(response.body, /Sign in to the dashboard/);
   assert.match(response.headers['cache-control'], /max-age=86400, public/);
 });
 
@@ -463,8 +463,7 @@ test('GITHACK_BASE_DOMAIN remaps every platform host', async () => {
   try {
     const index = await request('/', { headers: { Host: 'raw.example.com' } });
     assert.equal(index.status, 200);
-    assert.match(index.body, /const BASE_DOMAIN = 'example\.com'/);
-    assert.match(index.body, /const CANONICAL_HOST = 'raw\.example\.com'/);
+assert.match(index.body, /<title>Self-hosted source CDN \| example\.com<\/title>/);
     assert.match(index.body, /hostName\('gl'\)/);
 
     const dev = await request('/user/repo/branch/file.js', {
@@ -509,8 +508,8 @@ test('GITHACK_CANONICAL_HOST can move the homepage and raw host', async () => {
 
   try {
     const index = await request('/', { headers: { Host: 'example.com' } });
-    assert.equal(index.status, 200);
-    assert.match(index.body, /const CANONICAL_HOST = 'example\.com'/);
+assert.equal(index.status, 200);
+    assert.match(index.body, /<title>Self-hosted source CDN \| example\.com<\/title>/);
 
     const file = await request('/user/repo/branch/file.js', {
       headers: { Host: 'example.com' },
@@ -532,10 +531,8 @@ test('GITHACK_CANONICAL_HOST can move the homepage and raw host', async () => {
 test('Vercel deployment hosts use the Vercel URL with path prefixes', async () => {  const host = 'demo-githack.vercel.app';
 
   const index = await request('/', { headers: { Host: host } });
-  assert.equal(index.status, 200);
-  assert.match(index.body, /const BASE_DOMAIN = 'demo-githack\.vercel\.app'/);
-  assert.match(index.body, /const CANONICAL_HOST = 'demo-githack\.vercel\.app'/);
-  assert.match(index.body, /const SINGLE_HOST = '1'/);
+assert.equal(index.status, 200);
+  assert.match(index.body, /<title>Self-hosted source CDN \| demo-githack\.vercel\.app<\/title>/);
 
   const dev = await request('/user/repo/branch/file.js', { headers: { Host: host } });
   assert.equal(dev.status, 200);
@@ -634,7 +631,8 @@ test('dashboard auth protects pages while short links stay public', async () => 
     const dashboard = await request('/dashboard', { headers: { Cookie: cookie } });
     assert.equal(dashboard.status, 200);
     assert.equal(dashboard.headers['cache-control'], 'no-store');
-    assert.match(dashboard.body, /const VIEWER = 'alice'/);
+    assert.match(dashboard.body, /data-viewer="alice"/);
+    assert.match(dashboard.body, /data-role="user"/);
     assert.match(dashboard.body, /data-route="\/dashboard\/links"/);
 
     const created = await request('/api/proxies', {
@@ -823,7 +821,7 @@ test('admin invites, admin pages and per-user subdirectories', async () => {
     assert.equal(bobLogin.headers.location, '/dashboard');
     const bobCookie = bobLogin.headers['set-cookie'][0].split(';')[0];
 
-    const bobAdmin = await request('/admin', { headers: { Cookie: bobCookie } });
+const bobAdmin = await request('/admin', { headers: { Cookie: bobCookie } });
     assert.equal(bobAdmin.status, 403);
 
     const bobSpace = await request('/bob', { headers: { Cookie: bobCookie } });
@@ -832,7 +830,8 @@ test('admin invites, admin pages and per-user subdirectories', async () => {
 
     const bobDashboard = await request('/dashboard', { headers: { Cookie: bobCookie } });
     assert.equal(bobDashboard.status, 200);
-    assert.match(bobDashboard.body, /const VIEWER = 'bob'/);
+    assert.match(bobDashboard.body, /data-viewer="bob"/);
+    assert.match(bobDashboard.body, /data-role="user"/);
 
     const adminView = await request('/bob', { headers: { Cookie: adminCookie } });
     assert.equal(adminView.status, 302);
@@ -897,4 +896,71 @@ test('admin invites, admin pages and per-user subdirectories', async () => {
   } finally {
     currentStore = null;
   }
+});
+
+test('bundle endpoint concatenates two files with newline separators', async () => {
+  const response = await request('/b/user/repo/ref/a.js+b.js', {
+    headers: { Host: 'demo-githack.vercel.app' },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers['content-type'], 'application/javascript; charset=utf-8');
+  assert.equal(response.body, 'mock\nmock');
+  assert.equal(response.headers['x-content-type-options'], 'nosniff');
+  assert.equal(response.headers['access-control-allow-origin'], '*');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, 'https://raw.githubusercontent.com/user/repo/ref/a.js');
+  assert.equal(calls[1].url, 'https://raw.githubusercontent.com/user/repo/ref/b.js');
+});
+
+test('bundle endpoint minifies output when .min. appears in filename', async () => {
+  const response = await request('/b/user/repo/ref/a.js+b.min.js', {
+    headers: { Host: 'demo-githack.vercel.app' },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers['content-type'], 'application/javascript; charset=utf-8');
+  assert.equal(response.body, 'mock,mock;');
+});
+
+test('bundle endpoint rejects malformed paths', async () => {
+  const response = await request('/b/user/repo', {
+    headers: { Host: 'demo-githack.vercel.app' },
+  });
+  assert.equal(response.status, 400);
+});
+
+test('bundle endpoint rejects empty file lists', async () => {
+  const trailing = await request('/b/user/repo/ref/', {
+    headers: { Host: 'demo-githack.vercel.app' },
+  });
+  assert.equal(trailing.status, 400);
+
+  const leading = await request('/b/user/repo/ref/+a.js', {
+    headers: { Host: 'demo-githack.vercel.app' },
+  });
+  assert.equal(leading.status, 400);
+
+  const trailingPlus = await request('/b/user/repo/ref/a.js+', {
+    headers: { Host: 'demo-githack.vercel.app' },
+  });
+  assert.equal(trailingPlus.status, 400);
+});
+
+test('bundle endpoint returns 502 when an upstream file fails', async () => {
+  fetchImpl = upstream({ status: 404 });
+  const response = await request('/b/user/repo/ref/a.js+b.js', {
+    headers: { Host: 'demo-githack.vercel.app' },
+  });
+  assert.equal(response.status, 502);
+});
+
+test('bundle endpoint rejects bundles exceeding the max size', async () => {
+  const big = 'x'.repeat(2 * 1024 * 1024);
+  fetchImpl = async () => new Response(big, {
+    status: 200,
+    headers: { 'content-type': 'text/plain' },
+  });
+  const response = await request('/b/user/repo/ref/a.js', {
+    headers: { Host: 'demo-githack.vercel.app' },
+  });
+  assert.equal(response.status, 400);
 });
